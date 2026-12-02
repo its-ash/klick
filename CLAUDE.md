@@ -12,7 +12,7 @@ into one JPEG. The Flutter UI is a viewfinder, a gallery with before/after, and 
    otherwise Normal (3 frames from EV 9, else 5, 0.8 or 0.7 exposure). The gyroscope RMS caps the
    per-frame exposure (steady 125 ms, moderate 33 ms, shaky 16 ms) and ISO is raised (up to the
    analog maximum) to compensate. `evGain` is the digital gain that restores the under-exposure.
-   Auto flash (EV < 2.5, flash available) shoots a single flash frame.
+   Auto flash (EV < 0.0, flash available) shoots a single flash frame.
 2. **Capture** (`CameraController.kt`, Camera2): preview into a Flutter `Texture`, continuous
    AF/AE/AWB, tap to focus. Bursts use manual exposure/ISO with AWB locked and AF frozen when
    already sharp, NR and edge off for RAW, lens shading map on, and HAL exposure-glitch frames

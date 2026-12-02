@@ -670,7 +670,7 @@ class CameraController(
             val exp = res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 10_000_000L
             val ap = res.get(CaptureResult.LENS_APERTURE) ?: 1.8f
             var plan = ScenePlanner.plan(ScenePlanner.Input(iso, exp, ap.toDouble(), shake.rms, maxIso()))
-            val useFlash = opts.flash == "auto" && (c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) && plan.ev < 2.5
+            val useFlash = opts.flash == "auto" && (c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) && plan.ev < 0.0
             val frameBytes = captureSize.width.toLong() * captureSize.height * (if (useRaw) 2 else 3) / (if (useRaw) 1 else 2)
             var n = if (useFlash) 1 else plan.frames
             n = min(n, max(1, (BURST_BYTES / frameBytes).toInt()))

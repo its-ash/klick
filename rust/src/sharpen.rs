@@ -54,8 +54,8 @@ pub fn pro_sharpen(y: &mut Plane, sd: &Plane, fine_amount: f32, texture_amount: 
         return;
     }
     let (w, h) = (y.w, y.h);
-    let blur_fine = gaussian_blur(y, 0.72);
-    let blur_tex = if texture_amount > 0.0 { Some(gaussian_blur(y, 1.65)) } else { None };
+    let blur_fine = gaussian_blur(y, 0.64);
+    let blur_tex = if texture_amount > 0.0 { Some(gaussian_blur(y, 1.45)) } else { None };
     let (lo, hi) = minmax(y, 2);
     let (sx, sy) = (sd.w as f32 / w as f32, sd.h as f32 / h as f32);
 
@@ -67,13 +67,13 @@ pub fn pro_sharpen(y: &mut Plane, sd: &Plane, fine_amount: f32, texture_amount: 
             let val = (*v).clamp(0.0, 1.0);
             let local_sd = sd.sample((px as f32 + 0.5) * sx - 0.5, fy);
             // Scale 1: optical capture sharpening cored tightly to local noise.
-            let c1 = (0.75 * local_sd).max(0.0025);
+            let c1 = (0.95 * local_sd).max(0.0025);
             let d1 = val - blur_fine.d[i];
             let d1_cored = d1 * (d1 * d1) / (d1 * d1 + c1 * c1 + 1e-12);
             // Scale 2: fine micro-texture (midtone-weighted, stronger noise gate so skies stay silky).
             let mut delta = fine_amount * d1_cored;
             if let Some(bt) = &blur_tex {
-                let c2 = (1.8 * local_sd).max(0.006);
+                let c2 = (2.0 * local_sd).max(0.006);
                 let d2 = blur_fine.d[i] - bt.d[i];
                 let d2_cored = d2 * (d2 * d2) / (d2 * d2 + c2 * c2 + 1e-12);
                 let mid = (4.0 * val * (1.0 - val)).max(0.0);
@@ -93,9 +93,9 @@ pub fn guided_clarity(y: &mut Plane, sd: &Plane, amount: f32) {
         return;
     }
     let short_side = y.w.min(y.h);
-    let radius = (short_side / 42).clamp(6, 36);
+    let radius = (short_side / 40).clamp(6, 36);
     let scale = (short_side / 360).clamp(1, 4);
-    let base = fast_guided_filter(y, y, radius, 0.032, scale);
+    let base = fast_guided_filter(y, y, radius, 0.022, scale);
     let (w, sx, sy) = (y.w, sd.w as f32 / y.w as f32, sd.h as f32 / y.h as f32);
     y.d.par_chunks_mut(w).enumerate().for_each(|(py, row)| {
         let fy = (py as f32 + 0.5) * sy - 0.5;

@@ -31,10 +31,12 @@ pub fn luma(r: f32, g: f32, b: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct LumaStats {
     pub log_mean: f32,
+    pub p002: f32,
     pub p005: f32,
     pub p02: f32,
     pub p20: f32,
     pub p50: f32,
+    pub p95: f32,
     pub p98: f32,
     pub p99: f32,
     pub p999: f32,
@@ -55,10 +57,12 @@ pub fn luma_stats(l: &Plane) -> LumaStats {
     let bright = v.iter().filter(|x| **x > 0.95).count() as f32 / n as f32;
     LumaStats {
         log_mean,
+        p002: pct(0.002),
         p005: pct(0.005),
         p02: pct(0.02),
         p20: pct(0.2),
         p50: pct(0.5),
+        p95: pct(0.95),
         p98: pct(0.98),
         p99: pct(0.99),
         p999: pct(0.999),
@@ -66,39 +70,44 @@ pub fn luma_stats(l: &Plane) -> LumaStats {
     }
 }
 
-/// Key-aware automatic exposure gain balancing geometric mean, median, and highlight headroom.
-/// Never darkens by more than `sqrt(0.7)` or lifts by more than `sqrt(2.0)`.
+/// Key-aware automatic exposure gain respecting the camera's AE metering and highlight headroom.
+/// Dark/moody indoor and night scenes stay atmospheric instead of being pushed into milky grey,
+/// while genuinely underexposed frames still lift smoothly.
 pub fn auto_exposure_gain(stats: &LumaStats, scene: u8) -> f32 {
-    let target = match scene {
-        2 => 0.105, // night stays atmospheric and rich, never grey
-        1 => 0.175,
-        _ => 0.175,
+    let (target, max_raw) = match scene {
+        2 => (0.072, 1.38), // night: gentle nudge at most (+0.23 EV), keeps blacks deep
+        1 => (0.160, 1.85), // HDR: let guided fusion balance highlights and shadows
+        _ => (0.148, 1.58), // normal daylight/indoor: balanced natural exposure
     };
     let key = (stats.log_mean.max(1e-4) * stats.p50.max(1e-4)).sqrt();
-    let mut g = (target / key).clamp(0.7, 2.0);
-    // Protect highlight headroom on non-HDR scenes; HDR fusion + filmic rolloff handles >2x brights.
-    if g > 1.0 && scene != 1 && stats.p98 > 0.7 {
-        let max_g = (2.1 / stats.p98).clamp(1.0, 2.0);
-        g = g.min(max_g);
+    let mut g = (target / key).clamp(0.72, max_raw);
+    // Protect bright highlights (white surfaces, screens, skies, lamps) from clipping/blowing out.
+    if g > 1.0 && scene != 1 {
+        let hi_cap = if scene == 2 { 1.08 } else { 1.45 };
+        if stats.p98 > 0.58 {
+            let max_g = (hi_cap / stats.p98).clamp(0.88, max_raw);
+            g = g.min(max_g);
+        }
+        if scene == 2 && stats.p95 > 0.42 {
+            let max_g = (0.58 / stats.p95).clamp(0.92, max_raw);
+            g = g.min(max_g);
+        }
     }
     g.sqrt()
 }
 
-/// Linear level the 20th luma percentile is lifted towards by the bright synthetic exposure.
-const SHADOW_TARGET: f32 = 0.066;
-
-/// Linear black point anchoring true blacks cleanly while clearing lens-flare veiling glare
-/// and daylight atmospheric haze WITHOUT crushing legitimate dark subjects (buildings, suits, hair).
-pub fn black_point(stats_p005: f32) -> f32 {
-    ((stats_p005 - 0.008).max(0.0) * 0.65).clamp(0.0, 0.014)
+/// Linear black point anchoring true blacks cleanly (uses p002 so veiling glare and black-level
+/// drift clear out cleanly without crushing dark subjects that cover a large area of the frame).
+pub fn black_point(stats_p002: f32) -> f32 {
+    (stats_p002 * 0.72).clamp(0.0, 0.015)
 }
 
 /// Scene-aware black floor with subtle haze clearing when a daylight photo has elevated shadows
 /// and compressed brights (lens flare / misty haze).
 pub fn scene_black_point(stats: &LumaStats, scene: u8) -> f32 {
-    let base = black_point(stats.p005);
+    let base = black_point(stats.p002);
     if scene != 2 && stats.p02 > 0.045 && stats.p99 < 0.78 {
-        ((stats.p005 - 0.006).max(0.0) * 0.80).clamp(base, 0.022)
+        (stats.p005 * 0.80).clamp(base, 0.024)
     } else {
         base
     }
@@ -138,29 +147,35 @@ pub struct FusionPlan {
 }
 
 /// Choose synthetic exposures from the histogram. `scene`: 0 normal, 1 hdr, 2 night.
+/// Keeps dark indoor/night objects rich and grounded rather than lifting everything into flat grey,
+/// while still applying strong shadow/highlight recovery to genuinely high-DR backlit scenes.
 pub fn plan_fusion(stats: &LumaStats, scene: u8) -> FusionPlan {
     let range_stops = (stats.p999.max(1e-3) / stats.p02.max(2e-3)).log2();
-    let lift = match scene {
-        1 => 1.25,
-        2 => 0.80,
-        _ => 1.0,
+    let (shadow_target, lift, max_bright) = match scene {
+        1 => (0.056, 1.22, 2.4),  // backlit HDR: generous shadow recovery
+        2 => (0.024, 0.52, 0.80), // night: gentle mid-shadow clarity, never turns dark desks grey
+        _ => (0.042, 0.78, 1.25), // normal: preserve natural 3D lighting ratio
     };
-    let bright_ev = ((SHADOW_TARGET / stats.p20.max(1e-3)).log2() * lift).clamp(0.0, 2.6);
+    let bright_ev = ((shadow_target / stats.p20.max(1e-3)).log2() * lift).clamp(0.0, max_bright);
     let dark_ev = if stats.p99 > 0.85 || stats.bright_frac > 0.01 {
         -((stats.p99.max(0.85) / 0.78).log2() + 0.75).clamp(0.5, 3.0)
     } else {
         0.0
     };
-    let mut strength = ((range_stops - 5.0) / 4.0).clamp(0.0, 1.0);
+    let min_stops = if scene == 2 { 6.2 } else { 5.4 };
+    let mut strength = ((range_stops - min_stops) / 4.2).clamp(0.0, 1.0);
     if scene == 1 {
         strength = strength.max(0.65);
+    } else if scene == 2 && dark_ev == 0.0 {
+        // Without bright highlight recovery needed, keep night shadow lift restrained so blacks stay velvety.
+        strength = strength.min(0.40);
     }
     let mut evs = vec![];
     if dark_ev <= -0.5 {
         evs.push(dark_ev);
     }
     evs.push(0.0);
-    if bright_ev >= 0.5 {
+    if bright_ev >= 0.45 {
         evs.push(bright_ev);
     }
     if evs.len() < 2 || strength < 0.05 {
@@ -270,26 +285,42 @@ pub struct GuidedGainMap {
     pub a: Plane,
     pub b: Plane,
     pub identity: bool,
+    /// Smooth black-floor taper `(lo, span)` so true blacks stay velvety black while mid-shadows lift.
+    pub taper_lo: f32,
+    pub taper_span: f32,
 }
 
 impl GuidedGainMap {
     /// Evaluate the exact full-res linear gain multiplier at thumbnail-normalized coordinates `(fx, fy)`
-    /// given the full-res linear pixel luminance `lum`.
+    /// given the full-res linear pixel luminance `lum`. Tapers positive shadow lift smoothly to `1.0`
+    /// in the deepest blacks so true blacks stay deep and noise-free while backlit shadows recover.
     #[inline]
     pub fn eval(&self, fx: f32, fy: f32, lum: f32) -> f32 {
         if self.identity {
             return 1.0;
         }
-        let log_l = (lum.max(0.0) + 1e-4).ln();
-        let lg = self.a.sample(fx, fy) * log_l + self.b.sample(fx, fy);
+        let lum = lum.max(0.0);
+        let log_l = (lum + 1e-4).ln();
+        let mut lg = self.a.sample(fx, fy) * log_l + self.b.sample(fx, fy);
+        if lg > 0.0 && self.taper_span > 0.0 {
+            let t = ((lum - self.taper_lo) / self.taper_span).clamp(0.0, 1.0);
+            let taper = t * t * (3.0 - 2.0 * t);
+            lg *= taper;
+        }
         lg.exp().clamp(0.25, 6.5)
     }
 }
 
 /// Build an edge-aware `GuidedGainMap` from a linear luma thumbnail and fusion plan.
 pub fn guided_gain_map(thumb: &Plane, plan: &FusionPlan) -> GuidedGainMap {
+    guided_gain_map_for_scene(thumb, plan, 1)
+}
+
+/// Scene-aware `GuidedGainMap` with deeper black-floor anchoring for Night/Normal scenes
+/// and full backlit shadow recovery for HDR scenes.
+pub fn guided_gain_map_for_scene(thumb: &Plane, plan: &FusionPlan, scene: u8) -> GuidedGainMap {
     if plan.strength <= 0.0 || plan.evs.len() < 2 {
-        return GuidedGainMap { a: Plane::new(1, 1), b: Plane::new(1, 1), identity: true };
+        return GuidedGainMap { a: Plane::new(1, 1), b: Plane::new(1, 1), identity: true, taper_lo: 0.0, taper_span: 0.0 };
     }
     let fused = mertens_luma(thumb, &plan.evs);
     let n = thumb.w * thumb.h;
@@ -307,7 +338,12 @@ pub fn guided_gain_map(thumb: &Plane, plan: &FusionPlan) -> GuidedGainMap {
     // Radius ~2% of thumbnail short side, eps in log-luma variance units -> razor-sharp halo-free edge lock.
     let radius = (thumb.w.min(thumb.h) / 48).clamp(4, 16);
     let (a, b) = guided_coeffs(&guide, &src, radius, 0.08);
-    GuidedGainMap { a, b, identity: false }
+    let (taper_lo, taper_span) = match scene {
+        2 => (0.0015, 0.011), // Night: keep true blacks velvety ink-black & noise-free
+        0 => (0.0008, 0.006), // Normal: anchor black floor without fighting mid-shadows
+        _ => (0.0003, 0.0022), // HDR: recover deep backlit shadow detail cleanly
+    };
+    GuidedGainMap { a, b, identity: false, taper_lo, taper_span }
 }
 
 /// Low-resolution gain map evaluated on the thumbnail grid (kept for tests and noise-map preview).

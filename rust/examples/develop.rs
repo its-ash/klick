@@ -152,6 +152,7 @@ fn main() {
     let white = ifd.get(&50717).map(|v| v[0] as f32).unwrap_or(1023.0);
     let n = ifd.get(&50728).cloned().unwrap_or(vec![1.0, 1.0, 1.0]);
     let noise = ifd.get(&51041).map(|v| NoiseModel { s: v[0] as f32, o: v[1] as f32 }).unwrap_or(NoiseModel { s: 1e-3, o: 1e-5 });
+    let iso = ifd.get(&34855).map(|v| v[0] as f32).unwrap_or(100.0);
     let meta = Meta {
         cfa,
         white,
@@ -164,13 +165,15 @@ fn main() {
         cct1: cct(ifd.get(&50778).map(|v| v[0]).unwrap_or(17.0)),
         cct2: cct(ifd.get(&50779).map(|v| v[0]).unwrap_or(21.0)),
         noise,
+        iso,
         ev_gain: ev,
         scene,
         ..Meta::default()
     };
+    let eff_noise = klick_engine::raw::effective_noise(&meta);
     eprintln!(
-        "{}x{} cfa {} black {:?} white {} neutral {:?} noise s={:.2e} o={:.2e} cct {}/{}",
-        w, h, cfa, black, white, meta.neutral, noise.s, noise.o, meta.cct1, meta.cct2
+        "{}x{} cfa {} iso {} black {:?} white {} neutral {:?} noise s={:.2e} o={:.2e} (eff o={:.2e}) cct {}/{}",
+        w, h, cfa, iso, black, white, meta.neutral, noise.s, noise.o, eff_noise.o, meta.cct1, meta.cct2
     );
 
     let t0 = Instant::now();
@@ -180,7 +183,7 @@ fn main() {
     let params = klick_engine::finish::FinishParams {
         scene,
         ev_gain: ev,
-        noise,
+        noise: eff_noise,
         frames,
         display_referred: false,
         look: PhotoLook::from_u8(look),

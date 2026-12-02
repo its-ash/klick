@@ -109,13 +109,15 @@ object EngineMeta {
         m[45] = cct(ch.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1))
         m[46] = cct(ch.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt())
         val np = res.get(CaptureResult.SENSOR_NOISE_PROFILE)
+        val isoVal = (res.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan.iso).toFloat().coerceAtLeast(100f)
+        val span = (m[1] - m[2]).coerceAtLeast(255f)
+        val oFloor = (1.15f / span) * (1.15f / span) * Math.pow((isoVal / 100f).toDouble(), 0.85).toFloat()
         if (np != null && np.isNotEmpty()) {
             m[47] = np.map { it.first }.average().toFloat()
-            m[48] = np.map { it.second }.average().toFloat()
+            m[48] = np.map { it.second }.average().toFloat().coerceAtLeast(oFloor)
         } else {
-            val iso = (res.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100).toFloat()
-            m[47] = 2e-5f * iso / 100f
-            m[48] = 1e-6f * iso / 100f
+            m[47] = 2e-5f * isoVal / 100f
+            m[48] = (1e-6f * isoVal / 100f).coerceAtLeast(oFloor)
         }
         fill(m, res, plan, look)
         var lscData: FloatArray? = null

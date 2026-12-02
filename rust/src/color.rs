@@ -146,46 +146,55 @@ fn normalise_rows(mut m: Mat3) -> Mat3 {
     m
 }
 
+fn is_near_identity(m: &Mat3, tol: f32) -> bool {
+    m.iter().zip(&IDENTITY).all(|(a, b)| (a - b).abs() <= tol)
+}
+
 /// Matrix taking white-balanced camera RGB to linear sRGB.
 /// Uses interpolated DNG ForwardMatrix when present, and falls back to inverted ColorMatrix
-/// with Bradford chromatic adaptation to D50 when a sensor omits ForwardMatrix (common on
-/// ultrawide/telephoto lenses), preventing muddy identity-matrix RAW colors.
+/// with Bradford chromatic adaptation to D50 when a sensor omits ForwardMatrix OR ships a dummy
+/// identity ForwardMatrix alongside real calibrated ColorMatrix1/2.
 pub fn camera_to_srgb(meta: &Meta) -> Mat3 {
     let cct = estimate_cct(meta);
     let (c1, c2) = (meta.cct1.max(1000.0), meta.cct2.max(1000.0));
     let w = weight(cct, c1, c2);
-    let fm = match (is_set(&meta.fm1), is_set(&meta.fm2)) {
-        (true, true) => Some(lerp(&meta.fm1, &meta.fm2, w)),
-        (true, false) => Some(meta.fm1),
-        (false, true) => Some(meta.fm2),
+    let fm_srgb = match (is_set(&meta.fm1), is_set(&meta.fm2)) {
+        (true, true) => Some(normalise_rows(mul(&XYZ_D50_TO_SRGB, &lerp(&meta.fm1, &meta.fm2, w)))),
+        (true, false) => Some(normalise_rows(mul(&XYZ_D50_TO_SRGB, &meta.fm1))),
+        (false, true) => Some(normalise_rows(mul(&XYZ_D50_TO_SRGB, &meta.fm2))),
         _ => None,
     };
-    if let Some(fm) = fm {
-        return normalise_rows(mul(&XYZ_D50_TO_SRGB, &fm));
-    }
-    // Fallback: derive XYZ_D50 from ColorMatrix1/2 (`XYZ_D50 -> CameraRGB`) + Bradford adaptation.
-    let cm = match (is_set(&meta.cm1), is_set(&meta.cm2)) {
-        (true, true) => Some(lerp(&meta.cm1, &meta.cm2, w)),
-        (true, false) => Some(meta.cm1),
-        (false, true) => Some(meta.cm2),
-        _ => None,
-    };
-    if let Some(cm) = cm {
-        if let Some(cam_to_xyz) = invert(&cm) {
-            // Undo white balance back to camera neutral space via diagonal(neutral), map to XYZ, then Bradford adapt to D50.
-            let diag = [meta.neutral[0], 0.0, 0.0, 0.0, meta.neutral[1], 0.0, 0.0, 0.0, meta.neutral[2]];
-            let wb_to_xyz = mul(&cam_to_xyz, &diag);
-            let src_white = mul_vec(&cam_to_xyz, meta.neutral);
-            if src_white[1] > 1e-5 {
-                let sw = [src_white[0] / src_white[1], 1.0, src_white[2] / src_white[1]];
-                let adapt = bradford_adapt(sw, D50_WHITE);
-                let xyz_d50 = mul(&adapt, &wb_to_xyz);
-                return normalise_rows(mul(&XYZ_D50_TO_SRGB, &xyz_d50));
-            }
-            return normalise_rows(mul(&XYZ_D50_TO_SRGB, &wb_to_xyz));
+    let cm_srgb = || -> Option<Mat3> {
+        let cm = match (is_set(&meta.cm1), is_set(&meta.cm2)) {
+            (true, true) => lerp(&meta.cm1, &meta.cm2, w),
+            (true, false) => meta.cm1,
+            (false, true) => meta.cm2,
+            _ => return None,
+        };
+        let cam_to_xyz = invert(&cm)?;
+        let diag = [meta.neutral[0], 0.0, 0.0, 0.0, meta.neutral[1], 0.0, 0.0, 0.0, meta.neutral[2]];
+        let wb_to_xyz = mul(&cam_to_xyz, &diag);
+        let src_white = mul_vec(&cam_to_xyz, meta.neutral);
+        if src_white[1] > 1e-5 {
+            let sw = [src_white[0] / src_white[1], 1.0, src_white[2] / src_white[1]];
+            let adapt = bradford_adapt(sw, D50_WHITE);
+            let xyz_d50 = mul(&adapt, &wb_to_xyz);
+            Some(normalise_rows(mul(&XYZ_D50_TO_SRGB, &xyz_d50)))
+        } else {
+            Some(normalise_rows(mul(&XYZ_D50_TO_SRGB, &wb_to_xyz)))
         }
+    };
+    if let Some(m) = fm_srgb {
+        if is_near_identity(&m, 0.03) {
+            if let Some(mc) = cm_srgb() {
+                if !is_near_identity(&mc, 0.12) {
+                    return mc;
+                }
+            }
+        }
+        return m;
     }
-    IDENTITY
+    cm_srgb().unwrap_or(IDENTITY)
 }
 
 pub fn apply_matrix(img: &mut Rgb, m: &Mat3) {

@@ -8,13 +8,13 @@
 
 use crate::color::{linear_srgb_to_oklab, oklab_to_gamut_srgb};
 use crate::demosaic::Rgb;
-use crate::denoise::{jbu_upsample_chroma, strengths, wavelet_denoise};
+use crate::denoise::{estimate_noise_mad, jbu_upsample_chroma, strengths, wavelet_denoise};
 use crate::merge::NoiseModel;
 use crate::meta::PhotoLook;
 use crate::plane::{box_downsample, Plane};
 use crate::sharpen::{guided_clarity, pro_sharpen};
 use crate::tone::{
-    auto_exposure_gain, filmic_highlight_rolloff, filmic_lightness_curve, guided_gain_map, luma_stats,
+    auto_exposure_gain, filmic_highlight_rolloff, filmic_lightness_curve, guided_gain_map_for_scene, luma_stats,
     luma_thumbnail, plan_fusion, rolloff_scale, scene_black_point, srgb_decode, srgb_encode, GuidedGainMap,
 };
 use rayon::prelude::*;
@@ -72,32 +72,32 @@ fn recipe(look: PhotoLook, scene: u8, display_referred: bool) -> GradeRecipe {
     let base = match look {
         PhotoLook::Pro => GradeRecipe {
             contrast: match scene {
-                2 => 0.21,
-                1 => 0.24,
-                _ => 0.27,
+                2 => 0.26,
+                1 => 0.27,
+                _ => 0.30,
             },
             shadow_depth: match scene {
-                1 => 0.004,
-                2 => 0.008,
-                _ => 0.010,
+                1 => 0.008,
+                2 => 0.022,
+                _ => 0.018,
             },
             matte_toe: 0.0,
             clarity: match scene {
-                2 => 0.12,
-                1 => 0.22,
-                _ => 0.20,
+                2 => 0.16,
+                1 => 0.24,
+                _ => 0.22,
             },
             fine_sharp: match scene {
-                2 => 0.55,
-                _ => 0.80,
+                2 => 0.68,
+                _ => 0.86,
             },
             tex_sharp: match scene {
-                2 => 0.12,
-                _ => 0.24,
+                2 => 0.16,
+                _ => 0.26,
             },
-            vibrance: 0.22,
-            saturation: 1.04,
-            sky_pop: 1.15,
+            vibrance: 0.25,
+            saturation: 1.07,
+            sky_pop: 1.20,
             foliage_shift: 1.0,
             warmth_a: 0.0,
             warmth_b: 0.0,
@@ -298,7 +298,7 @@ pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
     if p.display_referred {
         plan.strength *= 0.45;
     }
-    let gg = guided_gain_map(&thumb, &plan);
+    let gg = guided_gain_map_for_scene(&thumb, &plan, p.scene);
     let thumb_dims = (thumb.w, thumb.h);
     let (sx, sy) = (thumb_dims.0 as f32 / w as f32, thumb_dims.1 as f32 / h as f32);
     let mut sd = noise_map(&rgb, &gg, thumb_dims, total_gain, bp, grade.contrast, &p.noise, p.frames);
@@ -334,11 +334,11 @@ pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
                 } else {
                     l0
                 };
-                // Scale chroma smoothly with lightness change so deepened shadows never turn muddy/radioactive.
+                // Scale chroma smoothly with lightness change so deepened shadows stay rich and lush.
                 let c_scale = if l0 > 1e-4 {
-                    let ratio = (l1 / l0).clamp(0.45, 1.35);
-                    let shadow_clean = (l1 / 0.16).clamp(0.65, 1.0);
-                    ratio.powf(0.58) * shadow_clean
+                    let ratio = (l1 / l0).clamp(0.55, 1.35);
+                    let shadow_clean = (l1 / 0.08).clamp(0.76, 1.0);
+                    ratio.powf(0.55) * shadow_clean
                 } else {
                     0.0
                 };
@@ -349,18 +349,37 @@ pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
         });
     drop(rgb);
 
-    // Stage 5a: Inter-scale BiShrink wavelet denoising in OkLab + Joint (L,a,b) Bilateral chroma upsampling.
+    // Stage 5a: Empirical MAD noise measurement (guards against OEMs reporting read noise o = 0.0)
+    // + Inter-scale 4th-order BiShrink wavelet denoising + Joint (L,a,b) Bilateral chroma upsampling.
+    let emp_l = estimate_noise_mad(&lp);
+    let emp_c = estimate_noise_mad(&ap).max(estimate_noise_mad(&bp_ch));
+    let l_floor = (emp_l * 0.85).clamp(0.0, 0.075);
+    if l_floor > 0.002 {
+        sd.d.par_iter_mut().for_each(|v| *v = v.max(l_floor));
+    }
     let (luma_sigma, _) = strengths(&p.noise, p.frames, total_gain, p.scene);
+    let luma_sigma = luma_sigma.max(emp_l);
     let mut l_clean = wavelet_denoise(&lp, &sd, &LUMA_K);
     drop(lp);
     l_clean.d.par_iter_mut().for_each(|v| *v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
 
-    // Chroma in OkLab has ~0.55x the numeric amplitude of L, and 2x2 downsampling halves noise.
-    let half_sd = Plane { w: sd.w, h: sd.h, d: sd.d.iter().map(|v| v * 0.32).collect() };
-    let ck: &[f32] = if p.scene == 2 { &CHROMA_K_NIGHT } else { &CHROMA_K };
+    // Chroma in OkLab has ~0.55x the numeric amplitude of L, and 2x2 downsampling halves noise;
+    // combine model sd with empirical chroma MAD so single-frame high-ISO color speckles vanish.
+    let c_floor_half = (emp_c * 0.62).clamp(0.0, 0.065);
+    let half_sd = Plane {
+        w: sd.w,
+        h: sd.h,
+        d: sd.d.iter().map(|v| (v * 0.34).max(c_floor_half)).collect(),
+    };
+    let ck: &[f32] = if p.scene == 2 || emp_c > 0.012 { &CHROMA_K_NIGHT } else { &CHROMA_K };
     let ah = wavelet_denoise(&box_downsample(&ap, 2), &half_sd, ck);
     let bh = wavelet_denoise(&box_downsample(&bp_ch, 2), &half_sd, ck);
-    let (a_clean, b_clean) = jbu_upsample_chroma(&ah, &bh, &l_clean, &ap, &bp_ch, &sd);
+    let jbu_sd = Plane {
+        w: sd.w,
+        h: sd.h,
+        d: sd.d.iter().map(|v| v.max(emp_c * 1.15)).collect(),
+    };
+    let (a_clean, b_clean) = jbu_upsample_chroma(&ah, &bh, &l_clean, &ap, &bp_ch, &jbu_sd);
     drop(ap);
     drop(bp_ch);
 

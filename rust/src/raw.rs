@@ -169,11 +169,25 @@ pub fn wb_gains(neutral: [f32; 3]) -> [f32; 3] {
     [neutral[1] / neutral[0], 1.0, neutral[1] / neutral[2]]
 }
 
+/// Physical read-noise safeguard for phones whose Camera2 HAL reports `o = 0.0` (common on
+/// 10-bit Qualcomm/Motorola sensors). Ensures Wiener merge and shadow denoising always know
+/// at least the sensor's quantization + ISO read-noise floor.
+pub fn effective_noise(meta: &Meta) -> NoiseModel {
+    let span = (meta.white - meta.black[0]).max(255.0);
+    let iso_scale = (meta.iso / 100.0).max(1.0);
+    let o_floor = (1.15 / span).powi(2) * iso_scale.powf(0.85);
+    let s_floor = (0.35 / span) * (iso_scale / 16.0).max(0.25);
+    NoiseModel {
+        s: meta.noise.s.max(s_floor),
+        o: meta.noise.o.max(o_floor),
+    }
+}
+
 /// Neutral-anchor white balance refinement. Only samples 2x2 quads that are already near-neutral
-/// under the camera's as-shot WB (`max/min < 1.38`), so scenes dominated by green foliage, golden
+/// under the camera's as-shot WB (`max/min < 1.32`), so scenes dominated by green foliage, golden
 /// sunsets, or close-up portraits are never shifted off-tint by naive grey-world averaging.
 pub fn refine_wb(bayer: &[f32], w: usize, h: usize, cfa: u8, base: [f32; 3]) -> [f32; 3] {
-    const ALPHA: f32 = 0.22;
+    const ALPHA: f32 = 0.28;
     let (sum, cnt) = bayer
         .par_chunks(2 * w)
         .enumerate()
@@ -201,7 +215,7 @@ pub fn refine_wb(bayer: &[f32], w: usize, h: usize, cfa: u8, base: [f32; 3]) -> 
                 let b = acc[B] * base[B];
                 let lo = r.min(g).min(b);
                 let hi = r.max(g).max(b);
-                if lo > 0.05 && hi < 0.90 && hi < lo * 1.38 {
+                if lo > 0.05 && hi < 0.90 && hi < lo * 1.32 {
                     // Weight slightly brighter neutral surfaces (white paper, clouds, concrete) higher.
                     let wt = (g / (0.1 + g)) as f64;
                     s[R] += r as f64 * wt;

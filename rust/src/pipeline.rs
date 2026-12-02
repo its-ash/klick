@@ -10,7 +10,7 @@ use crate::meta::{Meta, PhotoLook};
 use crate::plane::{box_downsample, resize_bilinear, Plane};
 use crate::raw::{
     apply_lsc, apply_wb_highlights, apply_wb_reconstruct, bin_grey, channel_clip_masks, clip_weights, despeckle_raw,
-    equilibrate_green, normalize_raw, refine_wb, wb_gains, Lsc,
+    effective_noise, equilibrate_green, normalize_raw, refine_wb, wb_gains, Lsc,
 };
 use crate::tone::srgb_decode;
 use rayon::prelude::*;
@@ -117,14 +117,15 @@ pub fn process_raw(
         let norm = normalize_raw(f, w, h, stride, meta)?;
         greys.push(bin_grey(&norm, w, h));
     }
-    let (merged, ref_index) = merge_burst(n, |i| normalize_raw(frames[i], w, h, stride, meta), &greys, w, h, &meta.noise)?;
+    let eff_noise = effective_noise(meta);
+    let (merged, ref_index) = merge_burst(n, |i| normalize_raw(frames[i], w, h, stride, meta), &greys, w, h, &eff_noise)?;
     drop(greys);
     let rgb = develop_bayer(merged, w, h, meta, lsc, max_pixels);
     let (ow, oh) = (rgb.w, rgb.h);
     let params = FinishParams {
         scene: meta.scene,
         ev_gain: meta.ev_gain,
-        noise: meta.noise,
+        noise: eff_noise,
         frames: n,
         display_referred: false,
         look: PhotoLook::from_u8(meta.look),
