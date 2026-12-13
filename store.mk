@@ -66,6 +66,11 @@ store-check:
 release: $(RELEASE_DEPS)
 	@test -f "$(APK)" || { echo "No APK at $(APK). Run make build."; exit 1; }
 	@! git rev-parse -q --verify "refs/tags/$(TAG)" >/dev/null || { echo "Tag $(TAG) exists. Run make bump first."; exit 1; }
+	@za=$$(ls -1 "$${ANDROID_HOME:-$$HOME/Library/Android/sdk}/build-tools"/*/zipalign 2>/dev/null | tail -1); \
+	if [ -n "$$za" ]; then \
+		"$$za" -c -P 16 4 "$(APK)" >/dev/null || { echo "APK is not 16 KB page-aligned: $(APK)"; exit 1; }; \
+		echo "== 16 KB alignment ok"; \
+	fi
 	@mkdir -p $(DIST)
 	cp "$(APK)" $(DIST)/$(STORE_ID).apk
 	cd $(DIST) && shasum -a 256 $(STORE_ID).apk > $(STORE_ID).apk.sha256
@@ -78,6 +83,7 @@ release: $(RELEASE_DEPS)
 	gh release create $(TAG) $(DIST)/$(STORE_ID).apk $(DIST)/$(STORE_ID).apk.sha256 $(EXTRA_ASSETS) \
 		--repo $(STORE_REPO) --title "$(STORE_NAME) $(TAG)" --generate-notes --latest
 	@$(MAKE) --no-print-directory store-meta
+	@gh api -X POST repos/its-ash/ash-store/dispatches -f event_type=catalog-refresh >/dev/null 2>&1 || true
 	@echo "== released $(STORE_NAME) $(TAG): https://github.com/$(STORE_REPO)/releases/tag/$(TAG)"
 
 store-meta:

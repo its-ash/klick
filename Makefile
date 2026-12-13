@@ -14,7 +14,7 @@ run: rust-android
 	flutter pub get && flutter run
 
 build: rust-android
-	flutter pub get && flutter build apk --release
+	flutter pub get && flutter build apk --release --target-platform android-arm64
 
 test:
 	cd rust && cargo test
