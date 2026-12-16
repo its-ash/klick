@@ -41,7 +41,7 @@ class BurstJob(
     val location: Location?,
     val aperture: Float,
     val focalLength: Float,
-    val look: String = "pro",
+    val look: String = "medium",
 ) {
     val bytes: Long get() = buffers.sumOf { it.capacity().toLong() }
 }

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Finishing grade applied by the native processing engine.
 enum PhotoLook {
+  medium('Medium', 'Medium-format natural color: true hues, even skin, smooth deep tones.'),
   pro('Pro', 'Editorial contrast, rich skies, protected skin tones.'),
   natural('Natural', 'True-to-life color with gentle contrast and neutral tones.'),
   vivid('Vivid', 'Punchy color and deeper contrast for bold scenes.'),
@@ -14,7 +15,7 @@ enum PhotoLook {
   final String label;
   final String description;
 
-  static PhotoLook parse(String? name) => values.firstWhere((v) => v.name == name, orElse: () => PhotoLook.pro);
+  static PhotoLook parse(String? name) => values.firstWhere((v) => v.name == name, orElse: () => PhotoLook.medium);
 }
 
 /// Camera options, saved with `shared_preferences`.
@@ -33,7 +34,7 @@ class SettingsStore extends ChangeNotifier {
     : _prefs = null,
       _keepDng = true,
       _quality = 95,
-      _look = PhotoLook.pro,
+      _look = PhotoLook.medium,
       _shutterSound = true,
       _grid = false,
       _locationTag = false,

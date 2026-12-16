@@ -10,6 +10,7 @@ object EngineMeta {
     private const val LEN = 64
 
     fun lookCode(name: String): Int = when (name) {
+        "medium" -> 5
         "natural" -> 1
         "vivid" -> 2
         "film" -> 3
@@ -68,7 +69,7 @@ object EngineMeta {
 
     class Built(val meta: FloatArray, val lsc: FloatArray?)
 
-    fun rawMeta(ch: CameraCharacteristics, res: TotalCaptureResult, plan: ScenePlanner.Plan, look: String = "pro"): Built {
+    fun rawMeta(ch: CameraCharacteristics, res: TotalCaptureResult, plan: ScenePlanner.Plan, look: String = "medium"): Built {
         val m = FloatArray(LEN)
         m[0] = (ch.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: 0).coerceIn(0, 3).toFloat()
         m[1] = (ch.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023).toFloat()
@@ -132,7 +133,7 @@ object EngineMeta {
     }
 
     /** YUV frames are already ISP-processed: only noise level, scene, gain, and look matter. */
-    fun yuvMeta(res: TotalCaptureResult?, plan: ScenePlanner.Plan, look: String = "pro"): FloatArray {
+    fun yuvMeta(res: TotalCaptureResult?, plan: ScenePlanner.Plan, look: String = "medium"): FloatArray {
         val m = FloatArray(LEN)
         m[1] = 255f
         m[6] = 1f; m[7] = 1f; m[8] = 1f

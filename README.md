@@ -6,7 +6,7 @@ A fully automatic camera that shoots RAW bursts and merges them into one clean p
 
 ## Features
 
-- **Scene aware bursts**: bright light gets 3 or 4 frames, low light gets 8 to 12. A badge shows Night, HDR or Normal and the frame count.
+- **Scene aware bursts**: bright light gets 5 or 6 frames, low light gets 10 to 14 (2 more if the phone is moving). A badge shows Night, HDR or Normal and the frame count.
 - **Highlight protection**: frames are exposed a little short on purpose; the engine restores brightness from the merged result.
 - **Shake limited**: the gyroscope caps each exposure time, so a shaky hand gets shorter frames instead of blur.
 - **Native Rust engine**: alignment, noise-weighted merge, RAW development, exposure fusion, denoise, sharpen, JPEG.

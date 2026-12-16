@@ -15,6 +15,7 @@ object ScenePlanner {
 
     const val NIGHT_BELOW_EV = 5.0
     const val HDR_FROM_EV = 12.0
+    const val MAX_BURST_FRAMES = 16
     const val STEADY_RMS = 0.03
     const val MODERATE_RMS = 0.12
 
@@ -49,11 +50,13 @@ object ScenePlanner {
             ev >= HDR_FROM_EV -> Scene.HDR
             else -> Scene.NORMAL
         }
-        val frames = when (scene) {
-            Scene.NIGHT -> (8 + ((NIGHT_BELOW_EV - ev) * 1.5).roundToInt()).coerceIn(8, 12)
-            Scene.HDR -> 4
-            Scene.NORMAL -> if (ev >= 9.0) 3 else 5
+        val base = when (scene) {
+            Scene.NIGHT -> (10 + ((NIGHT_BELOW_EV - ev) * 1.5).roundToInt()).coerceIn(10, 14)
+            Scene.HDR -> 6
+            Scene.NORMAL -> if (ev >= 9.0) 5 else 7
         }
+        // Shorter, noisier frames when the hand moves: average two more of them.
+        val frames = min(base + (if (shake != Shake.STEADY && scene != Scene.HDR) 2 else 0), MAX_BURST_FRAMES)
         val under = when (scene) {
             Scene.HDR, Scene.NIGHT -> 0.5
             Scene.NORMAL -> if (ev >= 9.0) 0.8 else 0.7

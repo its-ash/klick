@@ -7,9 +7,10 @@ into one JPEG. The Flutter UI is a viewfinder, a gallery with before/after, and 
 ## Pipeline
 
 1. **Scene plan** (`ScenePlanner.kt`, mirrored in `lib/core/scene.dart`; change both together).
-   Scene EV = log2(N^2/t) - log2(ISO/100) from the preview metering. EV < 5 Night (8 to 12 frames,
-   half exposure, steady phone may expose up to 250 ms); EV >= 12 HDR (4 frames, half exposure);
-   otherwise Normal (3 frames from EV 9, else 5, 0.8 or 0.7 exposure). The gyroscope RMS caps the
+   Scene EV = log2(N^2/t) - log2(ISO/100) from the preview metering. EV < 5 Night (10 to 14 frames,
+   half exposure, steady phone may expose up to 250 ms); EV >= 12 HDR (6 frames, half exposure);
+   otherwise Normal (5 frames from EV 9, else 7, 0.8 or 0.7 exposure). A moderate or shaky hand
+   adds 2 frames (not for HDR), capped at 16 and by the `BURST_BYTES` memory budget. The gyroscope RMS caps the
    per-frame exposure (steady 125 ms, moderate 33 ms, shaky 16 ms) and ISO is raised (up to the
    analog maximum) to compensate. `evGain` is the digital gain that restores the under-exposure.
    Auto flash (EV < 0.0, flash available) shoots a single flash frame.
@@ -32,8 +33,13 @@ into one JPEG. The Flutter UI is a viewfinder, a gallery with before/after, and 
    - `tone.rs`: key-aware auto exposure, adaptive black point, Mertens exposure fusion projected
      through an edge-preserving Fast Guided Filter gain map (zero halos), and AgX-inspired filmic
      highlight rolloff.
-   - `denoise.rs`, `sharpen.rs`, `finish.rs`: perceptual OkLab/OkLCh finishing with 5 looks
-     (`Pro`, `Natural`, `Vivid`, `Film`, `Mono`), Inter-Scale BiShrink wavelet luma/chroma denoise,
+   - `adapt.rs`: scene-adaptive optimizer run on the finished OkLab image: perceptual dehaze, key
+     (midtone) correction toward a scene-aware target (night stays moody), extra separation only for
+     flat histograms, saturation/vibrance trim from p90 chroma (gated for near-monochrome scenes) and
+     a residual white-balance cast measured on near-neutral pixels only. Per-look strengths in `finish.rs`.
+   - `denoise.rs`, `sharpen.rs`, `finish.rs`: perceptual OkLab/OkLCh finishing with 6 looks
+     (`Medium` default, a Hasselblad-style natural color: even skin hues, rich clean reds, smooth deep tones;
+     `Pro`, `Natural`, `Vivid`, `Film`, `Mono`), Inter-Scale BiShrink wavelet luma/chroma denoise,
      guided chroma upsampling, halo-free guided clarity, per-pixel noise-masked dual-scale
      sharpening, skin-protected vibrance, sky/foliage color harmony, exact OkLCh gamut mapping,
      and 1-LSB sky-band dithering.

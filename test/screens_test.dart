@@ -89,7 +89,7 @@ class FakeCamera implements CameraApi {
     required bool keepDng,
     required bool sound,
     required bool location,
-    String look = 'pro',
+    String look = 'medium',
   }) async {
     captures.add({'flash': flash, 'quality': quality, 'keepDng': keepDng, 'look': look});
     return const CaptureAck(id: 1, frames: 4, scene: 'normal');
@@ -126,7 +126,7 @@ void main() {
     expect(find.text('1x'), findsOneWidget);
     cam.controller.add({'type': 'scene', 'iso': 1600, 'exposureNs': 100000000, 'aperture': 1.8, 'shakeRms': 0.0, 'maxIso': 3200});
     await tester.pump();
-    expect(find.text('Night · 12 frames'), findsOneWidget);
+    expect(find.text('Night · 14 frames'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -278,13 +278,13 @@ void main() {
     final s = SettingsStore.memory();
     expect(s.keepDng, isTrue);
     expect(s.jpegQuality, 95);
-    expect(s.look, PhotoLook.pro);
+    expect(s.look, PhotoLook.medium);
     expect(s.shutterSound, isTrue);
     expect(s.grid, isFalse);
     expect(s.locationTag, isFalse);
     s.setJpegQuality(77);
     expect(s.jpegQuality, 95);
     s.cycleLook();
-    expect(s.look, PhotoLook.natural);
+    expect(s.look, PhotoLook.pro);
   });
 }

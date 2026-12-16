@@ -619,6 +619,7 @@ class _LookButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = switch (look) {
+      PhotoLook.medium => Colors.lightBlueAccent,
       PhotoLook.pro => Colors.amberAccent,
       PhotoLook.natural => Colors.white,
       PhotoLook.vivid => Colors.orangeAccent,

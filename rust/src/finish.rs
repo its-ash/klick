@@ -6,6 +6,7 @@
 //! Skin-Protected OkLCh Photographer Color Grading & Split Toning -> Exact OkLCh Gamut Mapping ->
 //! Band-Free Dithered 8-bit sRGB.
 
+use crate::adapt::{analyze, Adapt, AdaptStrength};
 use crate::color::{linear_srgb_to_oklab, oklab_to_gamut_srgb};
 use crate::demosaic::Rgb;
 use crate::denoise::{estimate_noise_mad, jbu_upsample_chroma, strengths, wavelet_denoise};
@@ -170,6 +171,41 @@ fn recipe(look: PhotoLook, scene: u8, display_referred: bool) -> GradeRecipe {
             grain: 0.0085,
             mono: false,
         },
+        PhotoLook::Medium => GradeRecipe {
+            contrast: match scene {
+                2 => 0.17,
+                1 => 0.20,
+                _ => 0.22,
+            },
+            shadow_depth: match scene {
+                2 => 0.016,
+                _ => 0.012,
+            },
+            matte_toe: 0.0,
+            clarity: match scene {
+                2 => 0.10,
+                _ => 0.15,
+            },
+            fine_sharp: match scene {
+                2 => 0.60,
+                _ => 0.78,
+            },
+            tex_sharp: match scene {
+                2 => 0.12,
+                _ => 0.20,
+            },
+            vibrance: 0.14,
+            saturation: 1.03,
+            sky_pop: 0.55,
+            foliage_shift: 0.8,
+            warmth_a: 0.0012,
+            warmth_b: 0.0035,
+            split_cool: 0.002,
+            split_warm: 0.003,
+            vignette: 0.0,
+            grain: 0.0,
+            mono: false,
+        },
         PhotoLook::Mono => GradeRecipe {
             contrast: 0.38,
             shadow_depth: 0.028,
@@ -204,6 +240,34 @@ fn recipe(look: PhotoLook, scene: u8, display_referred: bool) -> GradeRecipe {
         vibrance: base.vibrance * 0.6,
         saturation: 1.0 + (base.saturation - 1.0) * 0.5,
         ..base
+    }
+}
+
+/// Strength of the scene-adaptive optimizer per look.
+fn adapt_strength(look: PhotoLook, display_referred: bool) -> AdaptStrength {
+    let s = match look {
+        PhotoLook::Medium => AdaptStrength { tone: 1.0, color: 1.0, cast: 0.8 },
+        PhotoLook::Pro => AdaptStrength { tone: 0.8, color: 0.8, cast: 0.6 },
+        PhotoLook::Natural => AdaptStrength { tone: 0.5, color: 0.4, cast: 0.7 },
+        PhotoLook::Vivid => AdaptStrength { tone: 0.7, color: 0.5, cast: 0.5 },
+        PhotoLook::Film => AdaptStrength { tone: 0.3, color: 0.3, cast: 0.2 },
+        PhotoLook::Mono => AdaptStrength { tone: 0.7, color: 0.0, cast: 0.0 },
+    };
+    // YUV frames already went through the camera ISP's own tone and white balance.
+    if display_referred {
+        s.scaled(0.5)
+    } else {
+        s
+    }
+}
+
+/// Per-look hue shaping: `(skin_unify, red_rich)`. Skin unify pulls skin hues toward one
+/// flattering target hue; red richness deepens non-skin reds.
+fn hue_shaping(look: PhotoLook) -> (f32, f32) {
+    match look {
+        PhotoLook::Medium => (0.22, 1.0),
+        PhotoLook::Pro => (0.06, 0.3),
+        _ => (0.0, 0.0),
     }
 }
 
@@ -282,7 +346,8 @@ fn tri_dither(x: usize, y: usize) -> f32 {
 pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
     let (w, h) = (rgb.w, rgb.h);
     let [r, g, b] = &rgb.c;
-    let grade = recipe(p.look, p.scene, p.display_referred);
+    let mut grade = recipe(p.look, p.scene, p.display_referred);
+    let (skin_unify, red_rich) = hue_shaping(p.look);
 
     // Stage 4: exposure, adaptive haze/black anchor, and halo-free Guided HDR gain map.
     let mut thumb = luma_thumbnail(r, g, b, w, h, 768);
@@ -387,6 +452,12 @@ pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
     guided_clarity(&mut l_clean, &sd, grade.clarity);
     pro_sharpen(&mut l_clean, &sd, grade.fine_sharp, grade.tex_sharp, 0.018);
 
+    // Stage 5b+: measure the finished image and derive bounded exposure, separation, color and
+    // white-balance corrections (the adaptive optimizer).
+    let adapt = analyze(&l_clean, &a_clean, &b_clean, p.scene, adapt_strength(p.look, p.display_referred));
+    grade.saturation *= adapt.sat_mul;
+    grade.vibrance *= adapt.vib_mul;
+
     // Stage 5c: Photographer OkLCh Color Grading, Skin Protection, Selective Harmony, Split-Toning,
     // Subtle Prime-Lens Vignette, Exact Perceptual Gamut Mapping, and Band-Free 8-bit sRGB output.
     let inv_w = 1.0 / w.max(1) as f32;
@@ -397,9 +468,11 @@ pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
         let ny2 = ny * ny;
         for x in 0..w {
             let i = row * w + x;
-            let mut lv = l_clean.d[i].clamp(0.0, 1.0);
-            let mut av = a_clean.d[i];
-            let mut bv = b_clean.d[i];
+            let l_in = l_clean.d[i].clamp(0.0, 1.0);
+            let cw = Adapt::cast_weight(l_in);
+            let mut lv = adapt.tone(l_in);
+            let mut av = a_clean.d[i] + adapt.cast_a * cw;
+            let mut bv = b_clean.d[i] + adapt.cast_b * cw;
 
             if grade.mono {
                 // Classic Leica/Tri-X panchromatic orange-red filter response: deepens blue skies,
@@ -426,6 +499,16 @@ pub fn finish(rgb: Rgb, p: &FinishParams) -> (Vec<u8>, FinishInfo) {
                     let hi_taper = 1.0 - 0.25 * ((lv - 0.82) / 0.18).clamp(0.0, 1.0).powi(2);
                     let mut c_new = c * sat_eff * (1.0 + vib_eff * (1.0 - norm_c)) * hi_taper;
                     let mut h_new = h_rad;
+
+                    // 2b. Skin unification (Medium/Pro) and rich, clean reds.
+                    if skin_unify > 0.0 && skin_w > 0.02 {
+                        h_new -= angle_diff(h_rad, 0.82) * skin_unify * skin_w;
+                    }
+                    if red_rich > 0.0 {
+                        let d_red = angle_diff(h_rad, 0.50);
+                        let red_w = (-d_red * d_red / (2.0 * 0.28 * 0.28)).exp() * (c / 0.08).clamp(0.0, 1.0) * (1.0 - skin_w);
+                        c_new *= 1.0 + 0.08 * red_rich * red_w;
+                    }
 
                     // 3. Polarizer-style sky depth (bright blues/cyans ~238° = -2.13 rad in atan2).
                     if grade.sky_pop > 0.0 && lv > 0.40 {
@@ -564,8 +647,8 @@ mod tests {
     }
 
     #[test]
-    fn all_five_looks_render_cleanly_and_mono_is_achromatic() {
-        for look in [PhotoLook::Pro, PhotoLook::Natural, PhotoLook::Vivid, PhotoLook::Film, PhotoLook::Mono] {
+    fn all_looks_render_cleanly_and_mono_is_achromatic() {
+        for look in [PhotoLook::Pro, PhotoLook::Natural, PhotoLook::Vivid, PhotoLook::Film, PhotoLook::Mono, PhotoLook::Medium] {
             let mut p = params(0, 1.0);
             p.look = look;
             let (out, _) = finish(scene(64, 48, 0.45), &p);

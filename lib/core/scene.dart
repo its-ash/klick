@@ -15,6 +15,7 @@ enum Shake { steady, moderate, shaky }
 
 const double nightBelowEv = 5.0;
 const double hdrFromEv = 12.0;
+const int maxBurstFrames = 16;
 const double steadyRms = 0.03;
 const double moderateRms = 0.12;
 
@@ -94,11 +95,13 @@ BurstPlan planBurst(MeterInput i) {
   } else {
     scene = Scene.normal;
   }
-  final int frames = switch (scene) {
-    Scene.night => (8 + ((nightBelowEv - ev) * 1.5).round()).clamp(8, 12),
-    Scene.hdr => 4,
-    Scene.normal => ev >= 9.0 ? 3 : 5,
+  final int base = switch (scene) {
+    Scene.night => (10 + ((nightBelowEv - ev) * 1.5).round()).clamp(10, 14),
+    Scene.hdr => 6,
+    Scene.normal => ev >= 9.0 ? 5 : 7,
   };
+  // Shorter, noisier frames when the hand moves: average two more of them.
+  final int frames = math.min(base + (shake != Shake.steady && scene != Scene.hdr ? 2 : 0), maxBurstFrames);
   final double under = switch (scene) {
     Scene.hdr || Scene.night => 0.5,
     Scene.normal => ev >= 9.0 ? 0.8 : 0.7,

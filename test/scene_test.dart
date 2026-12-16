@@ -14,39 +14,39 @@ void main() {
     expect(sceneEv(100, 1000000, 0), closeTo(11.66, 0.01));
   });
 
-  test('bright sun is HDR with 4 underexposed frames', () {
+  test('bright sun is HDR with 6 underexposed frames', () {
     final p = planBurst(meter(iso: 50, exposureNs: 1000000));
     expect(p.scene, Scene.hdr);
-    expect(p.frames, 4);
+    expect(p.frames, 6);
     expect(p.exposureNs, 500000);
     expect(p.iso, 50);
     expect(p.evGain, closeTo(2.0, 1e-9));
   });
 
-  test('daylight without extreme contrast is normal with 3 frames', () {
+  test('daylight without extreme contrast is normal with 5 frames', () {
     final p = planBurst(meter(iso: 100, exposureNs: 4000000));
     expect(p.scene, Scene.normal);
-    expect(p.frames, 3);
+    expect(p.frames, 5);
     expect(p.evGain, closeTo(1 / 0.8, 1e-6));
   });
 
-  test('indoor light is normal with 5 frames', () {
+  test('indoor light is normal with 7 frames', () {
     final p = planBurst(meter(iso: 200, exposureNs: 20000000));
     expect(p.scene, Scene.normal);
-    expect(p.frames, 5);
+    expect(p.frames, 7);
     expect(p.evGain, closeTo(1 / 0.7, 1e-6));
   });
 
-  test('low light is night with 8 to 12 frames and half exposure', () {
+  test('low light is night with 10 to 14 frames and half exposure', () {
     final p = planBurst(meter(iso: 1600, exposureNs: 100000000));
     expect(p.scene, Scene.night);
-    expect(p.frames, 12);
+    expect(p.frames, 14);
     expect(p.exposureNs, 50000000);
     final dim = planBurst(meter(iso: 800, exposureNs: 33000000));
     expect(dim.scene, Scene.night);
-    expect(dim.frames, inInclusiveRange(8, 12));
+    expect(dim.frames, inInclusiveRange(10, 14));
     final nearlyDark = planBurst(meter(iso: 400, exposureNs: 40000000));
-    expect(nearlyDark.frames, inInclusiveRange(8, 12));
+    expect(nearlyDark.frames, inInclusiveRange(10, 14));
   });
 
   test('hand shake caps the exposure time and raises ISO to compensate', () {
@@ -70,6 +70,16 @@ void main() {
     expect(day.exposureNs, 125000000);
   });
 
+  test('an unsteady hand adds two frames except in HDR', () {
+    final steady = planBurst(meter(iso: 200, exposureNs: 20000000));
+    final moving = planBurst(meter(iso: 200, exposureNs: 20000000, shake: 0.05));
+    expect(moving.frames, steady.frames + 2);
+    final sun = planBurst(meter(iso: 50, exposureNs: 1000000, shake: 0.5));
+    expect(sun.frames, 6);
+    final night = planBurst(meter(iso: 1600, exposureNs: 100000000, shake: 0.5));
+    expect(night.frames, maxBurstFrames);
+  });
+
   test('shake levels', () {
     expect(shakeOf(0.0), Shake.steady);
     expect(shakeOf(0.05), Shake.moderate);
@@ -83,7 +93,7 @@ void main() {
         for (final sh in [0.0, 0.05, 0.4]) {
           final p = planBurst(meter(iso: iso, exposureNs: exp, shake: sh, maxIso: 3200));
           expect(p.evGain, greaterThanOrEqualTo(1.0));
-          expect(p.frames, inInclusiveRange(3, 12));
+          expect(p.frames, inInclusiveRange(5, 16));
           expect(p.iso, lessThanOrEqualTo(iso > 3200 ? iso : 3200));
         }
       }

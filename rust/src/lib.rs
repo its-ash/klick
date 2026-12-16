@@ -3,6 +3,7 @@
 //! Every stage is a pure function over plain buffers (see the module docs) so it can be tested
 //! on the host. `jni_api` is the thin Android binding.
 
+pub mod adapt;
 pub mod align;
 pub mod color;
 pub mod demosaic;

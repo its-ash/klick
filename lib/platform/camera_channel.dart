@@ -89,7 +89,7 @@ abstract class CameraApi {
     required bool keepDng,
     required bool sound,
     required bool location,
-    String look = 'pro',
+    String look = 'medium',
   });
 
   /// Native events: `scene` metering ticks, `job` queue updates, `lens` (auto macro switched the
@@ -147,7 +147,7 @@ class CameraChannel implements CameraApi {
     required bool keepDng,
     required bool sound,
     required bool location,
-    String look = 'pro',
+    String look = 'medium',
   }) async {
     final m = await _method.invokeMapMethod<String, dynamic>('capture', {
       'flash': flash,

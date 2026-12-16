@@ -5,7 +5,7 @@
 //! 6..9 as-shot neutral (R,G,B), 9..18 forward matrix 1, 18..27 forward matrix 2,
 //! 27..36 color matrix 1, 36..45 color matrix 2, 45 cct 1, 46 cct 2,
 //! 47 noise S, 48 noise O, 49 iso, 50 exposure ns, 51 ev gain, 52 scene (0 normal, 1 hdr, 2 night),
-//! 53 lsc width, 54 lsc height, 55 photo look (0 pro, 1 natural, 2 vivid, 3 film, 4 mono).
+//! 53 lsc width, 54 lsc height, 55 photo look (0 pro, 1 natural, 2 vivid, 3 film, 4 mono, 5 medium).
 
 use crate::merge::NoiseModel;
 
@@ -25,6 +25,8 @@ pub enum PhotoLook {
     Film = 3,
     /// Sculptural monochrome (red-filter sky drama, deep contrast, crisp micro-texture).
     Mono = 4,
+    /// Medium-format natural color: accurate hues, unified skin, deep smooth tonality, fine micro-detail.
+    Medium = 5,
 }
 
 impl PhotoLook {
@@ -34,6 +36,7 @@ impl PhotoLook {
             2 => Self::Vivid,
             3 => Self::Film,
             4 => Self::Mono,
+            5 => Self::Medium,
             _ => Self::Pro,
         }
     }
@@ -115,7 +118,7 @@ impl Meta {
             scene: (s[52] as i32).clamp(0, 2) as u8,
             lsc_w: s[53].max(0.0) as usize,
             lsc_h: s[54].max(0.0) as usize,
-            look: (s[55] as i32).clamp(0, 4) as u8,
+            look: (s[55] as i32).clamp(0, 5) as u8,
         };
         if !(m.white > m.black.iter().cloned().fold(0.0, f32::max) + 1.0) {
             return Err("white level must exceed black level".into());

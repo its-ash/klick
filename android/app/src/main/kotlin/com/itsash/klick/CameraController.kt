@@ -655,7 +655,7 @@ class CameraController(
 
     class Frame(val timestamp: Long, val buffers: List<ByteBuffer>, val rowStride: Int, val yuvStrides: IntArray)
 
-    class Options(val flash: String, val quality: Int, val keepDng: Boolean, val location: Location?, val look: String = "pro")
+    class Options(val flash: String, val quality: Int, val keepDng: Boolean, val location: Location?, val look: String = "medium")
 
     fun capture(opts: Options, done: (Result<Map<String, Any?>>) -> Unit) {
         handler.post {
